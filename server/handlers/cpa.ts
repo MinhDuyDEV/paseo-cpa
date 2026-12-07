@@ -254,29 +254,41 @@ export async function credentialModels(cpa: CpaClient, name: string): Promise<Re
 
 // ---- OAuth --------------------------------------------------------------------
 
-export async function startOAuth(cpa: CpaClient, provider: OAuthProvider): Promise<Result<string | null>> {
+/**
+ * `is_webui` makes CPA listen on the provider's fixed redirect port (Claude 54545, Codex 1455) and
+ * forward the browser's callback into CPA; without it nothing listens there and the browser fails.
+ */
+export async function startOAuth(cpa: CpaClient, provider: OAuthProvider): Promise<Result<{ url: string | null; state: string | null }>> {
   try {
-    const res = await cpa.request<{ url?: string; auth_url?: string; authorization_url?: string }>({
+    const res = await cpa.request<{ url?: string; auth_url?: string; authorization_url?: string; state?: string }>({
       path: "oauth/auth-url",
-      query: { provider },
+      query: { provider, is_webui: true },
     });
-    return { ok: true, value: res.url ?? res.auth_url ?? res.authorization_url ?? null };
+    return { ok: true, value: { url: res.url ?? res.auth_url ?? res.authorization_url ?? null, state: res.state ?? null } };
   } catch (err) {
     return fail(err);
   }
 }
 
-export async function oauthStatus(cpa: CpaClient, provider: OAuthProvider): Promise<Result<string>> {
+/** "wait" while pending, "ok" once the credential is saved; a failed sign-in comes back as an error. */
+export async function oauthStatus(cpa: CpaClient, provider: OAuthProvider, state: string | null): Promise<Result<string>> {
+  if (!state) return fail(new Error("CLIProxyAPI did not return a sign-in state. Start the sign-in again."));
   try {
-    const res = await cpa.request<{ status?: string; state?: string }>({ path: "oauth/status", query: { provider } });
-    return { ok: true, value: res.status ?? res.state ?? "unknown" };
+    const res = await cpa.request<{ status?: string; error?: string }>({ path: "oauth/status", query: { provider, state } });
+    if (res.status === "error") return fail(new Error(res.error || "Sign-in failed."));
+    return { ok: true, value: res.status ?? "unknown" };
   } catch (err) {
     return fail(err);
   }
 }
 
-export const submitOAuthCallback = (cpa: CpaClient, provider: OAuthProvider, callbackUrl: string) =>
-  run(() => cpa.request({ path: "oauth/callback", method: "POST", body: { provider, callback_url: callbackUrl, url: callbackUrl } }));
+export const submitOAuthCallback = (cpa: CpaClient, provider: OAuthProvider, state: string | null, callbackUrl: string) =>
+  run(async () => {
+    const res = await cpa.request<{ status?: string; error?: string }>({
+      path: "oauth/callback", method: "POST", body: { provider, redirect_url: callbackUrl, ...(state ? { state } : {}) },
+    });
+    if (res?.status === "error") throw new Error(res.error || "CLIProxyAPI rejected the callback.");
+  });
 
 // ---- Usage --------------------------------------------------------------------
 

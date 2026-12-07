@@ -109,21 +109,21 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(oauthStartRpc, async (input) => {
     if (input.provider === "mistral") {
-      try { return { url: await mistral.startSignIn(), error: null }; }
-      catch (err) { return { url: null, error: toCpaError(err) }; }
+      try { return { url: await mistral.startSignIn(), state: null, error: null }; }
+      catch (err) { return { url: null, state: null, error: toCpaError(err) }; }
     }
     const r = await cpa.startOAuth(await client(), input.provider);
-    return { url: r.ok ? r.value : null, error: r.ok ? null : r.error };
+    return r.ok ? { ...r.value, error: null } : { url: null, state: null, error: r.error };
   });
   server.handle(oauthStatusRpc, async (input) => {
     if (input.provider === "mistral") {
       try { return { status: await mistral.signInStatus(await client()), error: null }; }
       catch (err) { return { status: "error", error: toCpaError(err) }; }
     }
-    const r = await cpa.oauthStatus(await client(), input.provider);
-    return { status: r.ok ? r.value : "", error: r.ok ? null : r.error };
+    const r = await cpa.oauthStatus(await client(), input.provider, input.state);
+    return { status: r.ok ? r.value : "error", error: r.ok ? null : r.error };
   });
-  server.handle(oauthCallbackRpc, async (input) => ack(await cpa.submitOAuthCallback(await client(), input.provider, input.callbackUrl)));
+  server.handle(oauthCallbackRpc, async (input) => ack(await cpa.submitOAuthCallback(await client(), input.provider, input.state, input.callbackUrl)));
 
   // ---- Usage ----------------------------------------------------------------
 

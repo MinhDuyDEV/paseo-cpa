@@ -1,5 +1,5 @@
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
-import { Modal, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, View, type TextStyle } from "react-native";
@@ -280,54 +280,70 @@ function SignInModal({ state, onClose }: { state: { open: boolean; provider: OAu
   const [provider, setProvider] = useState<OAuthProvider>("claude");
   const [message, setMessage] = useState("");
   const [pasted, setPasted] = useState("");
+  /** The provider's sign-in page, kept so it can be copied into another browser or profile. */
+  const [url, setUrl] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const stop = () => { if (timer.current) clearInterval(timer.current); timer.current = null; };
   useEffect(() => stop, []);
+
+  /** CPA's id for this sign-in; status and the pasted callback must carry it. */
+  const signInState = useRef<string | null>(null);
+
+  /** Polls until CPA has saved the account. With a state, an error from status is final (denied, expired, exchange failed). */
+  const poll = (pv: OAuthProvider, pasteOnTimeout: boolean) => {
+    stop();
+    let ticks = 0;
+    timer.current = setInterval(async () => {
+      ticks += 1;
+      if (ticks > 60) {
+        stop();
+        if (pasteOnTimeout && pv !== "mistral") { setPhase("paste"); setMessage("No callback arrived within 5 minutes. Paste the redirect URL from the browser address bar."); }
+        else { setPhase("error"); setMessage("No sign-in arrived within 5 minutes. Try again."); }
+        return;
+      }
+      const res = await status({ provider: pv, state: signInState.current });
+      if (res.error) { stop(); setPhase("error"); setMessage(res.error.message); return; }
+      if (DONE.has(res.status.toLowerCase())) {
+        stop(); setPhase("done"); setMessage(`${providerLabel(pv)} account connected.`);
+        void qc.invalidateQueries({ queryKey: ["cpa"] });
+      }
+    }, 5000);
+  };
 
   const begin = useMutation({
     mutationFn: async (pv: OAuthProvider) => {
       const res = await start({ provider: pv });
       if (res.error) throw new Error(res.error.message);
       if (!res.url) throw new Error("CLIProxyAPI returned no sign-in URL.");
+      signInState.current = res.state;
       return res.url;
     },
-    onMutate: (pv) => { setProvider(pv); setPhase("waiting"); setMessage("Finish signing in in your browser. This window updates on its own."); },
+    onMutate: (pv) => { setProvider(pv); setUrl(null); setPhase("waiting"); setMessage("Finish signing in in your browser. This window updates on its own."); },
     onSuccess: async (url, pv) => {
+      setUrl(url);
       try { await openExternalUrl(url); } catch {
-        // Mistral has no redirect to paste; its sign-in finishes on the daemon, so show the link instead.
-        if (pv === "mistral") setMessage(`Could not open a browser. Open this link to sign in; this window updates on its own: ${url}`);
+        // Mistral has no redirect to paste; its sign-in finishes on the daemon, so the link below is the way in.
+        if (pv === "mistral") setMessage("Could not open a browser. Copy the link below and open it to sign in; this window updates on its own.");
         else { setPhase("paste"); setMessage("Could not open a browser. After signing in, paste the redirect URL below."); }
       }
-      stop();
-      let ticks = 0;
-      timer.current = setInterval(async () => {
-        ticks += 1;
-        if (ticks > 60 && pv === "mistral") { stop(); setPhase("error"); setMessage("No sign-in arrived within 5 minutes. Try again."); return; }
-        if (ticks > 60) { stop(); setPhase("paste"); setMessage("No callback arrived within 5 minutes. Paste the redirect URL from the browser address bar."); return; }
-        const res = await status({ provider: pv });
-        // The plugin runs Mistral's sign-in itself, so its errors are final (denied, expired).
-        if (pv === "mistral" && res.error) { stop(); setPhase("error"); setMessage(res.error.message); return; }
-        if (!res.error && DONE.has(res.status.toLowerCase())) {
-          stop(); setPhase("done"); setMessage(`${providerLabel(pv)} account connected.`);
-          void qc.invalidateQueries({ queryKey: ["cpa"] });
-        }
-      }, 5000);
+      poll(pv, true);
     },
     onError: (e) => { setPhase("error"); setMessage(String((e as Error).message)); },
   });
 
   const submit = useMutation({
     mutationFn: async () => {
-      const res = await callback({ provider, callbackUrl: pasted.trim() });
+      const res = await callback({ provider, state: signInState.current, callbackUrl: pasted.trim() });
       if (res.error || !res.ok) throw new Error(res.error?.message ?? "Callback rejected.");
     },
-    onSuccess: () => { stop(); setPhase("done"); setMessage(`${providerLabel(provider)} account connected.`); setPasted(""); void qc.invalidateQueries({ queryKey: ["cpa"] }); },
+    // CPA exchanges the code after accepting the callback; wait for status before saying "connected".
+    onSuccess: () => { setPasted(""); setPhase("waiting"); setMessage("Callback received. Finishing sign-in…"); poll(provider, false); },
     onError: (e) => setMessage(String((e as Error).message)),
   });
 
   // Opening from a card's "Sign in" goes straight to that provider.
   useEffect(() => {
-    if (!state.open) { stop(); setPhase("pick"); setMessage(""); setPasted(""); return; }
+    if (!state.open) { stop(); setPhase("pick"); setMessage(""); setPasted(""); setUrl(null); return; }
     if (state.provider) begin.mutate(state.provider);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.open, state.provider]);
@@ -358,6 +374,7 @@ function SignInModal({ state, onClose }: { state: { open: boolean; provider: OAu
               <T v="title">Waiting for {providerLabel(provider)}…</T>
             </View>
             <T muted>{message}</T>
+            {url ? <SignInLink url={url} /> : null}
             {provider !== "mistral" && <View style={{ flexDirection: "row", gap: 8 }}>
               <Button label="Paste the redirect URL instead" variant="ghost" onPress={() => { stop(); setPhase("paste"); setMessage("Paste the redirect URL from the browser address bar."); }} />
             </View>}
@@ -366,6 +383,7 @@ function SignInModal({ state, onClose }: { state: { open: boolean; provider: OAu
 
         {phase === "paste" && (
           <View style={{ gap: 8, padding: 4 }}>
+            {url ? <SignInLink url={url} /> : null}
             <T muted>{message}</T>
             <TextInput
               value={pasted}
@@ -394,5 +412,24 @@ function SignInModal({ state, onClose }: { state: { open: boolean; provider: OAu
         )}
       </Modal.Content>
     </Modal>
+  );
+}
+
+/** The sign-in URL, selectable, with Copy and Open: for another browser profile or when no browser opened. */
+function SignInLink({ url }: { url: string }) {
+  const { p } = useUi();
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 1500); return () => clearTimeout(t); }, [copied]);
+  return (
+    <View style={{ gap: 6 }}>
+      <T v="label">Sign-in link</T>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 10, paddingRight: 4, minHeight: 36, borderRadius: r.md, borderWidth: 1, borderColor: p.line, backgroundColor: p.canvas }}>
+        <T v="mono" muted lines={1} selectable style={{ flex: 1, minWidth: 0 }}>{url}</T>
+        <Button icon={copied ? "Check" : "Copy"} label={copied ? "Copied" : "Copy link"}
+          onPress={() => copyText(url).then(() => { setCopied(true); toast.show("Sign-in link copied.", { variant: "success" }); }, () => toast.error("Copy is not available here."))} />
+        <Button icon="ExternalLink" accessibilityLabel="Open sign-in link" onPress={() => void openExternalUrl(url).catch(() => toast.error("Could not open a browser. Copy the link instead."))} />
+      </View>
+    </View>
   );
 }

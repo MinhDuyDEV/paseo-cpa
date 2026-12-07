@@ -180,9 +180,15 @@ async function billing(cpa: CpaClient, authIndex: string): Promise<Billing> {
     else if (!vibe) value = { error: `Could not read the Vibe allowance (HTTP ${budget.status}).`, signIn: false };
     else value = { plan: typeof sub?.body.plan_name === "string" ? sub.body.plan_name : "", vibe, api: budgetWindow("API", budget.body.api_budget) };
   } catch (err) {
-    value = { error: `Could not read the Vibe allowance: ${err instanceof Error ? err.message : String(err)}`, signIn: false };
+    const message = err instanceof Error ? err.message : String(err);
+    // Config reads compute auth_index from the YAML, api-call only finds keys CPA has loaded, so a
+    // just-saved account answers this until CPA's config reload picks it up.
+    value = /auth credential not found/i.test(message)
+      ? { error: "CLIProxyAPI has not loaded this account yet. It appears after CPA reloads its config.", signIn: false }
+      : { error: `Could not read the Vibe allowance: ${message}`, signIn: false };
   }
-  billingCache.set(authIndex, { at: Date.now(), value });
+  // Only successes are cached; a failure is retried on the next list refresh (every 30 s).
+  if (!("error" in value)) billingCache.set(authIndex, { at: Date.now(), value });
   return value;
 }
 

@@ -128,18 +128,19 @@ export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
 export const oauthStartRpc = defineRpc({
   name: "cpa.oauth.start",
   input: z.object({ provider: z.enum(OAUTH_PROVIDERS) }),
-  output: z.object({ url: z.string().nullable(), error: cpaErrorSchema.nullable() }),
+  /** `state` identifies this sign-in; status and callback need it (CPA answers "ok" to a status call without one). */
+  output: z.object({ url: z.string().nullable(), state: z.string().nullable(), error: cpaErrorSchema.nullable() }),
 });
 
 export const oauthStatusRpc = defineRpc({
   name: "cpa.oauth.status",
-  input: z.object({ provider: z.enum(OAUTH_PROVIDERS) }),
+  input: z.object({ provider: z.enum(OAUTH_PROVIDERS), state: z.string().nullable() }),
   output: z.object({ status: z.string(), error: cpaErrorSchema.nullable() }),
 });
 
 export const oauthCallbackRpc = defineRpc({
   name: "cpa.oauth.callback",
-  input: z.object({ provider: z.enum(OAUTH_PROVIDERS), callbackUrl: z.string() }),
+  input: z.object({ provider: z.enum(OAUTH_PROVIDERS), state: z.string().nullable(), callbackUrl: z.string() }),
   output: okSchema,
 });
 
