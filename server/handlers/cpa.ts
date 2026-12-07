@@ -382,14 +382,18 @@ export const setLoggingToFile = (cpa: CpaClient, enabled: boolean) =>
 
 // ---- Models -------------------------------------------------------------------
 
-/** `/v1/models` sits on the proxy port. In the v8 layout the management key also
- *  authenticates client calls when no separate client key is configured. */
-export async function listModels(settings: CpaSettings): Promise<Result<{ id: string; ownedBy?: string; provider?: string }[]>> {
+/**
+ * `/v1/models` sits on the proxy port, so it takes a client key from `access.api-keys`, not the
+ * management key. CPA checks client keys only when that list is non-empty; with an empty list any
+ * bearer passes, so the management key is the fallback.
+ */
+export async function listModels(cpa: CpaClient, settings: CpaSettings): Promise<Result<{ id: string; ownedBy?: string; provider?: string }[]>> {
   if (!settings.managementKey) return { ok: true, value: [] };
   try {
+    const key = (await clientKeys(cpa)).map(keyText).find(Boolean) ?? settings.managementKey;
     const base = settings.baseUrl.replace(/\/+$/, "");
     const res = await fetch(`${base}/v1/models`, {
-      headers: { Authorization: `Bearer ${settings.managementKey}` },
+      headers: { Authorization: `Bearer ${key}` },
       redirect: "manual",
       signal: timeoutSignal(3000),
     });

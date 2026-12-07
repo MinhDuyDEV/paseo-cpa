@@ -152,7 +152,8 @@ export default function contribute(server: PluginServerContext) {
   // ---- Models ---------------------------------------------------------------
 
   server.handle(listModelsRpc, async () => {
-    const r = await cpa.listModels(await currentSettings());
+    const s = await currentSettings();
+    const r = await cpa.listModels(createCpaClient(s), s);
     return { models: r.ok ? r.value : [], error: r.ok ? null : r.error };
   });
   server.handle(refreshModelsRpc, async () => ack(await cpa.refreshModels(await client())));
