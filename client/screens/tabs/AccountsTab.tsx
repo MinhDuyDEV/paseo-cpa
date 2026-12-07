@@ -7,12 +7,12 @@ import {
   OAUTH_PROVIDERS, credentialModelsRpc, deleteCredentialRpc, oauthCallbackRpc, oauthStartRpc, oauthStatusRpc, setCredentialDisabledRpc,
   type Credential, type OAuthProvider,
 } from "../../../shared/rpc";
-import { accountName, accountState, useCredentials, type AccountKind } from "../../data";
+import { accountName, accountState, useCredentials, useUsageTotals, type AccountKind } from "../../data";
 import {
   Badge, Banner, Bar, Button, Card, Chip, Empty, Grid, Ico, LoadingCards, PageHead, ProviderTile, SearchInput, SelectButton, Switch, T,
   fmt, pct, providerLabel, quotaTone, r, until, useUi,
 } from "../../components/ui";
-import { useUsage, type TabProps } from "../ConsoleScreen";
+import type { TabProps } from "../ConsoleScreen";
 
 const STATUS_OPTIONS = [
   { value: "all", label: "All statuses" },
@@ -27,7 +27,7 @@ export function AccountsTab(_: TabProps) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useCredentials();
-  const usage = useUsage();
+  const totals = useUsageTotals();
   const setDisabled = useRpc(setCredentialDisabledRpc);
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState<string>("all");
@@ -51,11 +51,7 @@ export function AccountsTab(_: TabProps) {
     onError: (e) => toast.error(String((e as Error).message)),
   });
 
-  const tokensByAuth = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const x of usage.records) if (x.authIndex) m.set(x.authIndex, (m.get(x.authIndex) ?? 0) + x.totalTokens);
-    return m;
-  }, [usage.records]);
+  const tokensByAuth = useMemo(() => new Map(Object.entries(totals.data?.tokensByAuth ?? {})), [totals.data]);
 
   const head = (
     <PageHead title="Accounts" sub={q.data?.credentials.length ? `${q.data.credentials.length} accounts` : undefined}>

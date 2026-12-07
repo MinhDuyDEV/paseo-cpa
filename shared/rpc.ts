@@ -171,9 +171,21 @@ export const usageRecordSchema = z.object({
 export type UsageRecord = z.infer<typeof usageRecordSchema>;
 
 /**
- * The daemon keeps every record it has collected. The snapshot arrives in batches: the first event
- * has `reset: true`, the rest of the snapshot and every live event after it have `reset: false`.
+ * The app holds only the recent end of the history, for the live views (Home, Live routing, the
+ * Models sparkline). Long ranges and totals are computed by the daemon (`usageSummaryRpc`,
+ * `usageTotalsRpc`), so the app never loads or rescans the whole history.
  */
+export const USAGE_TAIL = { ms: 2 * 60 * 60_000, min: 100, max: 10_000 } as const;
+
+/** The recent end of a time-ordered history: the last `USAGE_TAIL.ms`, at least `min` and at most `max` records. */
+export function usageTail<T extends { time: number }>(records: readonly T[], now: number): T[] {
+  const cutoff = now - USAGE_TAIL.ms;
+  let start = Math.max(0, records.length - USAGE_TAIL.max);
+  while (start < records.length - USAGE_TAIL.min && records[start]!.time < cutoff) start += 1;
+  return records.slice(start);
+}
+
+/** The first event is the recent tail (`reset: true`); every later event carries new records. */
 export const cpaUsageSubscription = defineSubscription({
   name: "cpa.usage",
   input: z.object({}).default({}),
@@ -183,6 +195,79 @@ export const cpaUsageSubscription = defineSubscription({
     /** Epoch ms when the daemon started collecting. */
     since: z.number(),
     error: cpaErrorSchema.nullable(),
+  }),
+});
+
+/** Usage tab ranges; 0 means the whole history. */
+export const USAGE_RANGES = { "15m": 15 * 60_000, "1h": 60 * 60_000, "6h": 6 * 60 * 60_000, "24h": 24 * 60 * 60_000, all: 0 } as const;
+export type UsageRange = keyof typeof USAGE_RANGES;
+
+/** Sums over a set of records. Latency and TTFT count successful requests only; gen* feed tokens per second. */
+export const usageTotalsSchema = z.object({
+  count: z.number(),
+  fail: z.number(),
+  in: z.number(),
+  out: z.number(),
+  reason: z.number(),
+  read: z.number(),
+  write: z.number(),
+  total: z.number(),
+  genOut: z.number(),
+  genMs: z.number(),
+  latSum: z.number(),
+  latN: z.number(),
+  ttftSum: z.number(),
+  ttftN: z.number(),
+});
+export type UsageTotals = z.infer<typeof usageTotalsSchema>;
+
+/** Top entries by tokens; `provider` is the label fallback for accounts without a credential name. */
+const usageRankSchema = z.object({ key: z.string(), value: z.number(), provider: z.string() });
+
+export const usageFilterSchema = z.object({
+  range: z.enum(Object.keys(USAGE_RANGES) as [UsageRange, ...UsageRange[]]),
+  model: z.string(),
+  client: z.string(),
+  account: z.string(),
+  result: z.enum(["all", "ok", "failed"]),
+});
+export type UsageFilter = z.infer<typeof usageFilterSchema>;
+
+/** Everything the Usage tab shows, computed on the daemon over the whole history. */
+export const usageSummaryRpc = defineRpc({
+  name: "cpa.usage.summary",
+  input: usageFilterSchema.extend({ trendBuckets: z.number().int().min(1).max(96) }),
+  output: z.object({
+    /** Records in the whole history. */
+    kept: z.number(),
+    since: z.number(),
+    /** Filter choices, from the whole history. */
+    options: z.object({ models: z.array(z.string()), clients: z.array(z.string()), accounts: z.array(z.string()) }),
+    from: z.number(),
+    to: z.number(),
+    minutes: z.number(),
+    totals: usageTotalsSchema,
+    /** The same-length window just before this one; null for All or when collection started later. */
+    prev: usageTotalsSchema.nullable(),
+    spark: z.array(usageTotalsSchema),
+    trend: z.object({
+      series: z.array(z.object({ key: z.string(), label: z.string() })),
+      buckets: z.array(z.object({ from: z.number(), to: z.number(), values: z.record(z.string(), z.number()) })),
+    }),
+    top: z.object({ models: z.array(usageRankSchema), clients: z.array(usageRankSchema), accounts: z.array(usageRankSchema) }),
+    /** Newest matching records first, capped. */
+    rows: z.array(usageRecordSchema),
+    matched: z.number(),
+  }),
+});
+
+/** Whole-history totals for the Accounts and Models tabs. */
+export const usageTotalsRpc = defineRpc({
+  name: "cpa.usage.totals",
+  input: z.object({}).default({}),
+  output: z.object({
+    tokensByAuth: z.record(z.string(), z.number()),
+    models: z.record(z.string(), z.object({ requests: z.number(), tokens: z.number(), last: z.number() })),
   }),
 });
 

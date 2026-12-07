@@ -3,7 +3,8 @@ import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
-import { listModelsRpc, refreshModelsRpc, type UsageRecord } from "../../../shared/rpc";
+import { listModelsRpc, refreshModelsRpc } from "../../../shared/rpc";
+import { useUsageTotals } from "../../data";
 import { SERIES_COLORS, Spark } from "../../components/charts";
 import {
   Badge, Banner, BigStat, Button, Card, Chip, Empty, Grid, Ico, LoadingCards, PageHead, Panel, Inset, ProviderTile, SearchInput, Segmented, T, fmt, r, useNow, useUi,
@@ -30,6 +31,7 @@ export function ModelsTab(_: TabProps) {
   const qc = useQueryClient();
   const toast = useToast();
   const usage = useUsage();
+  const totals = useUsageTotals();
   const now = useNow(30_000);
   const list = useRpc(listModelsRpc);
   const refresh = useRpc(refreshModelsRpc);
@@ -43,17 +45,19 @@ export function ModelsTab(_: TabProps) {
     onError: (e) => toast.error(String((e as Error).message)),
   });
 
+  // Counts come from the daemon's whole-history totals; the last-hour sparkline from the recent tail.
   const stats = useMemo(() => {
     const m = new Map<string, ModelStat>();
-    for (const x of usage.records as UsageRecord[]) {
+    for (const [model, t] of Object.entries(totals.data?.models ?? {})) m.set(model, { ...t, spark: Array<number>(SPARK).fill(0) });
+    for (const x of usage.records) {
       const s = m.get(x.model) ?? { requests: 0, tokens: 0, last: 0, spark: Array<number>(SPARK).fill(0) };
-      s.requests += 1; s.tokens += x.totalTokens; s.last = Math.max(s.last, x.time);
+      s.last = Math.max(s.last, x.time);
       const i = Math.floor((x.time - (now - HOUR)) / (HOUR / SPARK));
       if (i >= 0 && i < SPARK) s.spark[i]! += 1;
       m.set(x.model, s);
     }
     return m;
-  }, [usage.records, now]);
+  }, [totals.data, usage.records, now]);
 
   const head = (
     <PageHead title="Models">

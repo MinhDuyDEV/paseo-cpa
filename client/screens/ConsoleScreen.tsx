@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { cpaUsageSubscription, listModelsRpc, saveUiStateRpc, statusRpc, uiStateRpc, type CpaError, type UsageRecord } from "../../shared/rpc";
+import { cpaUsageSubscription, listModelsRpc, saveUiStateRpc, statusRpc, uiStateRpc, usageTail, type CpaError, type UsageRecord } from "../../shared/rpc";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useCredentials } from "../data";
 import { Button, Empty, FadeIn, PulseDot, Segmented, UiProvider, palette, r, useUi } from "../components/ui";
@@ -38,7 +38,8 @@ function useUsageStream(): UsageState {
     setState((prev) => ({
       since: e.since,
       error: e.error,
-      records: e.reset ? e.records : e.records.length ? [...prev.records, ...e.records] : prev.records,
+      // Only the recent tail lives here (see USAGE_TAIL); it is trimmed as new records arrive.
+      records: e.reset ? e.records : e.records.length ? usageTail([...prev.records, ...e.records], Date.now()) : prev.records,
     }));
   });
   return { ...state, live: sub.status === "live" };

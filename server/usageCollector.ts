@@ -137,7 +137,9 @@ export function createUsageCollector(client: () => Promise<CpaClient | null>, fi
       flush();
       listeners.clear();
     },
-    snapshot: () => ({ records: [...records], error: lastError }),
+    /** The whole history in time order, not copied: read it, do not keep or change it. */
+    history: (): readonly UsageRecord[] => records,
+    error: () => lastError,
     subscribe(l: Listener) {
       listeners.add(l);
       // First viewer: poll now instead of waiting out the quiet interval.

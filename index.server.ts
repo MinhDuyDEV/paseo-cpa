@@ -18,6 +18,9 @@ import {
   setCredentialDisabledRpc,
   setProviderKeyDisabledRpc,
   setUsageStatisticsRpc,
+  usageSummaryRpc,
+  usageTail,
+  usageTotalsRpc,
   statusRpc,
   testSettingsRpc,
   brewRunRpc,
@@ -39,6 +42,7 @@ import * as cpa from "./server/handlers/cpa";
 import * as mistral from "./server/mistralVibe";
 import { toCpaError } from "./server/cpaClient";
 import { createUsageCollector } from "./server/usageCollector";
+import { summarize, usageTotals } from "./server/usageSummary";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -134,29 +138,14 @@ export default function contribute(server: PluginServerContext) {
   }, join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-cpa", "usage.jsonl"));
   collector.start();
 
-  // One push must stay under Paseo's 100 MB message limit; at ~450 bytes a record this is ~9 MB.
-  const SNAPSHOT_BATCH = 20_000;
+  // The app gets only the recent tail (bounded, one push); long ranges and totals are computed here.
   server.handle(cpaUsageSubscription, async (_input, { push, signal }) => {
-    // Subscribe before the snapshot (both synchronous, so nothing slips between them) and hold live
-    // records until every snapshot batch is out, so none are lost or arrive ahead of the reset.
-    let held: Parameters<typeof push>[0][] | null = [];
-    const off = collector.subscribe((records, error) => {
-      const event = { records, reset: false, since: collector.since, error };
-      if (held) held.push(event);
-      else void push(event);
-    });
-    try {
-      const snap = collector.snapshot();
-      for (let i = 0; (i === 0 || i < snap.records.length) && !signal.aborted; i += SNAPSHOT_BATCH) {
-        await push({ records: snap.records.slice(i, i + SNAPSHOT_BATCH), reset: i === 0, since: collector.since, error: snap.error });
-      }
-      for (const event of held) void push(event);
-      held = null;
-      if (!signal.aborted) await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-    } finally {
-      off();
-    }
+    void push({ records: usageTail(collector.history(), Date.now()), reset: true, since: collector.since, error: collector.error() });
+    const off = collector.subscribe((records, error) => void push({ records, reset: false, since: collector.since, error }));
+    await new Promise<void>((resolve) => signal.addEventListener("abort", () => { off(); resolve(); }, { once: true }));
   });
+  server.handle(usageSummaryRpc, async (input) => summarize(collector.history(), collector.since, input));
+  server.handle(usageTotalsRpc, async () => usageTotals(collector.history()));
   server.handle(setUsageStatisticsRpc, async (input) => ack(await cpa.setUsageStatisticsEnabled(await client(), input.enabled)));
 
   // ---- Models ---------------------------------------------------------------

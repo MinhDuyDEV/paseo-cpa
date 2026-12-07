@@ -82,6 +82,7 @@ paseo-cpa/
 │   ├── handlers/cpa.ts         status, credentials, OAuth, usage pop, models,
 │   │                           provider keys, client keys, config edits (one file, sectioned)
 │   ├── usageCollector.ts       background queue drain + on-disk history
+│   ├── usageSummary.ts         Usage tab summary and per-account/model totals over the history
 │   ├── mistralVibe.ts          Mistral Vibe accounts
 │   └── brew.ts                 Homebrew status and update job
 └── client/
@@ -102,8 +103,8 @@ when a section grows its own helpers; until then one file keeps the shared helpe
 |---|---|
 | **Home** | Status (`GET /config`, `/credentials`), lowest quota windows, usage summary, CPA version and the brew update/restart job |
 | **Accounts** | `GET/PATCH/DELETE /credentials`, OAuth via `/oauth/auth-url`, `/oauth/status`, `/oauth/callback` (Claude, Codex, Antigravity, Kimi, xAI); Mistral Vibe accounts merged in (below) |
-| **Usage** | `cpa.usage` subscription fed by the collector; toggle `usage-statistics-enabled` |
-| **Models** | `GET /v1/models` on the proxy port; `POST /models/refresh` |
+| **Usage** | `cpa.usage.summary` (computed by the daemon), refreshed every 5 s while visible; toggle `usage-statistics-enabled` |
+| **Models** | `GET /v1/models` on the proxy port; `POST /models/refresh`; request counts from `cpa.usage.totals` |
 | **API keys** | `api-keys.<provider>` groups (add, edit, disable, delete, check) and `access.api-keys` client keys |
 | **Harness** | pi's `models.json` / `settings.json` on the daemon host: add CPA models to a pi provider |
 
@@ -119,7 +120,12 @@ in memory: a plugin reload mid-sign-in just asks the user to start again.
 drains it for as long as the plugin runs (every 2 s while a usage view is open, every 20 s
 otherwise) and appends every record, without a limit, to `~/.paseo/plugin-data/paseo-cpa/usage.jsonl`
 (JSON lines: a `since` header, then one record per line). The history grows by about 400 bytes per
-request, and each opened console receives all of it.
+request and stays on the daemon: the `cpa.usage` subscription sends only the recent tail
+(`USAGE_TAIL`: last 2 h, 100–10,000 records) for Home, Live routing and the Models sparkline;
+the Usage tab (`cpa.usage.summary`) and the Accounts/Models totals (`cpa.usage.totals`) are
+computed over the whole history in `server/usageSummary.ts`. A console never loads or rescans
+the full history, so its length does not affect the app (268k records: ~60 ms per summary on
+the daemon, ~50 KB per answer).
 Consequence: **another consumer of the same queue (for example ECPA) only sees what the plugin
 did not take first.** Draining only while a view is open would not help that consumer much and
 would leave gaps in the history, so run one queue consumer per CPA.
@@ -150,7 +156,7 @@ Never log the key. Server logs go to `paseo plugin logs paseo-cpa`.
 | Concern | Decision |
 |---|---|
 | Cold start | The only work at load is the usage collector, which starts polling CPA right away (see §5). Everything else is lazy on screen mount. |
-| Network | Status stale-time 15 s; credentials every 30 s while mounted; usage queue 2 s / 20 s; Mistral billing at most once per minute per account. |
+| Network | Status stale-time 15 s; credentials every 30 s while mounted; usage queue 2 s / 20 s; usage summary every 5 s while the Usage tab is visible; usage totals every 30 s; Mistral billing at most once per minute per account. |
 | Bundle | Client imports only `@getpaseo/plugin/*`, `react`, `react-native`, `@tanstack/react-query`, `zod`. Icons are Lucide names through the host `Icon`. |
 | Processes | `brew` child processes only for the Homebrew job and `brew info`; nothing else is spawned. |
 
