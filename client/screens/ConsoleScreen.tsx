@@ -1,9 +1,9 @@
 import { type PluginScreenProps, useRpc, useSubscription } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
-import { cpaUsageSubscription, listModelsRpc, statusRpc, USAGE_BUFFER_SIZE, type CpaError, type UsageRecord } from "../../shared/rpc";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { cpaUsageSubscription, listModelsRpc, saveUiStateRpc, statusRpc, uiStateRpc, USAGE_BUFFER_SIZE, type CpaError, type UsageRecord } from "../../shared/rpc";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useCredentials } from "../data";
 import { Button, Empty, FadeIn, PulseDot, Segmented, UiProvider, palette, r, useUi } from "../components/ui";
@@ -16,7 +16,9 @@ import { ModelsTab } from "./tabs/ModelsTab";
 import { UsageTab } from "./tabs/UsageTab";
 
 export type Status = RpcOutput<typeof statusRpc>;
-export type TabId = "home" | "accounts" | "usage" | "models" | "logs" | "keys" | "harness";
+const TAB_IDS = ["home", "accounts", "usage", "models", "logs", "keys", "harness"] as const;
+export type TabId = (typeof TAB_IDS)[number];
+const isTabId = (v: unknown): v is TabId => (TAB_IDS as readonly unknown[]).includes(v);
 
 export interface TabProps {
   status: Status;
@@ -48,8 +50,14 @@ function useUsageStream(): UsageState {
 export function ConsoleScreen({ theme, host: paseoHost }: PluginScreenProps) {
   const p = palette(theme);
   const [width, setWidth] = useState(1024);
-  const [tab, setTab] = useState<TabId>("home");
   const qc = useQueryClient();
+  // The last tab is stored by the daemon; until it answers, no tab is shown so Home does not flash.
+  const getUi = useRpc(uiStateRpc);
+  const saveUi = useRpc(saveUiStateRpc);
+  const uiQ = useQuery({ queryKey: ["cpa-ui"], queryFn: () => getUi({}), staleTime: Infinity, refetchOnWindowFocus: false, retry: false });
+  const [picked, setPicked] = useState<TabId | null>(null);
+  const tab: TabId | null = picked ?? (isTabId(uiQ.data?.tab) ? uiQ.data.tab : uiQ.isPending ? null : "home");
+  const setTab = (t: TabId) => { setPicked(t); void saveUi({ tab: t }).catch(() => undefined); };
   const status = useRpc(statusRpc);
   const models = useRpc(listModelsRpc);
   const statusQ = useQuery({ queryKey: ["cpa", "status"], queryFn: () => status({}), staleTime: 15_000, refetchOnWindowFocus: false });
@@ -75,8 +83,8 @@ export function ConsoleScreen({ theme, host: paseoHost }: PluginScreenProps) {
   const reachable = !!d?.server;
 
   let body: React.ReactNode;
-  if (!d) {
-    body = statusQ.isPending ? (
+  if (!d || !tab) {
+    body = statusQ.isPending || !tab ? (
       <Empty icon="Loader" title="Connecting to CLIProxyAPI…" />
     ) : (
       <Empty icon="PlugZap" tone="bad" title="Status unavailable" body={statusQ.error instanceof Error ? statusQ.error.message : String(statusQ.error ?? "Unknown error")}
@@ -109,20 +117,64 @@ export function ConsoleScreen({ theme, host: paseoHost }: PluginScreenProps) {
     <UiProvider theme={theme} width={width}>
       <UsageCtx.Provider value={usage}>
         <View style={{ flex: 1, backgroundColor: p.canvas }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: pad, paddingTop: narrow ? 10 : 12, maxWidth: 1080, width: "100%", alignSelf: "center" }}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1 }} contentContainerStyle={{ paddingRight: narrow ? 16 : 0 }}>
-              <Segmented items={tabs} value={tab} onChange={setTab} />
-            </ScrollView>
-            <View style={{ flex: 1 }} />
-            <ConnectionPill paseoHost={paseoHost.label} host={host} reachable={reachable} narrow={narrow} />
-            <Button icon="RefreshCw" accessibilityLabel="Refresh" onPress={() => void qc.invalidateQueries({ queryKey: ["cpa"] })} />
-          </View>
+          {narrow ? (
+            // Phones: status row on top, then a full-width tab strip that scrolls sideways.
+            <View>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: pad, paddingTop: 10, paddingBottom: 6 }}>
+                <ConnectionPill paseoHost={paseoHost.label} host={host} reachable={reachable} narrow={narrow} />
+                <View style={{ flex: 1 }} />
+                <Button icon="RefreshCw" accessibilityLabel="Refresh" onPress={() => void qc.invalidateQueries({ queryKey: ["cpa"] })} />
+              </View>
+              {tab ? <TabStrip items={tabs} value={tab} onChange={setTab} /> : <View style={{ height: 41 }} />}
+            </View>
+          ) : (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: pad, paddingTop: 12, maxWidth: 1080, width: "100%", alignSelf: "center" }}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexShrink: 1 }}>
+                {tab ? <Segmented items={tabs} value={tab} onChange={setTab} /> : null}
+              </ScrollView>
+              <View style={{ flex: 1 }} />
+              <ConnectionPill paseoHost={paseoHost.label} host={host} reachable={reachable} narrow={narrow} />
+              <Button icon="RefreshCw" accessibilityLabel="Refresh" onPress={() => void qc.invalidateQueries({ queryKey: ["cpa"] })} />
+            </View>
+          )}
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: pad, paddingTop: narrow ? 12 : 16, paddingBottom: 32, gap: 12, maxWidth: 1080, width: "100%", alignSelf: "center" }}>
             {body}
           </ScrollView>
         </View>
       </UsageCtx.Provider>
     </UiProvider>
+  );
+}
+
+/** Underlined tabs for narrow panes; the selected tab is scrolled to the middle. */
+function TabStrip({ items, value, onChange }: { items: readonly { id: TabId; label: string; icon: string; count?: number }[]; value: TabId; onChange: (id: TabId) => void }) {
+  const { p } = useUi();
+  const ref = useRef<ScrollView>(null);
+  const spots = useRef<Partial<Record<TabId, { x: number; w: number }>>>({});
+  const [viewW, setViewW] = useState(0);
+  const center = (id: TabId, animated: boolean) => {
+    const s = spots.current[id];
+    if (s && viewW) ref.current?.scrollTo({ x: Math.max(0, s.x - (viewW - s.w) / 2), animated });
+  };
+  useEffect(() => center(value, true), [value, viewW]);
+  return (
+    <View style={{ borderBottomWidth: 1, borderColor: p.line }} onLayout={(e) => setViewW(e.nativeEvent.layout.width)}>
+      <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 6 }}>
+        {items.map((it) => {
+          const active = it.id === value;
+          return (
+            <Pressable key={it.id} accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={() => onChange(it.id)}
+              onLayout={(e) => { spots.current[it.id] = { x: e.nativeEvent.layout.x, w: e.nativeEvent.layout.width }; if (active) center(it.id, false); }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 40, paddingHorizontal: 10 }}>
+              <Icon name={it.icon} size={15} color={active ? p.ink : p.muted} />
+              <Text numberOfLines={1} style={{ color: active ? p.ink : p.muted, fontSize: 13, fontWeight: active ? "600" : "500" }}>{it.label}</Text>
+              {it.count !== undefined ? <Text style={{ color: p.muted, fontSize: 11, fontVariant: ["tabular-nums"] }}>{it.count}</Text> : null}
+              {active ? <View style={{ position: "absolute", left: 10, right: 10, bottom: -1, height: 2, borderRadius: 1, backgroundColor: p.accent }} /> : null}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
   );
 }
 

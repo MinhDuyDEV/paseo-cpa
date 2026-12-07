@@ -31,6 +31,8 @@ import {
   saveProviderKeyRpc,
   piApplyRpc,
   piStateRpc,
+  saveUiStateRpc,
+  uiStateRpc,
 } from "./shared/rpc";
 import { applyPi, readPi } from "./server/harness/pi";
 import { brewStatus, startBrewJob } from "./server/brew";
@@ -40,7 +42,8 @@ import * as mistral from "./server/mistralVibe";
 import { toCpaError } from "./server/cpaClient";
 import { createUsageCollector } from "./server/usageCollector";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 
 export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(cpaSettings);
@@ -198,6 +201,23 @@ export default function contribute(server: PluginServerContext) {
       }
       return false;
     });
+  });
+
+  // ---- Console UI state -------------------------------------------------------
+
+  const uiPath = join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-cpa", "ui.json");
+  server.handle(uiStateRpc, async () => {
+    try {
+      const v = JSON.parse(await readFile(uiPath, "utf8")) as { tab?: unknown };
+      return { tab: typeof v.tab === "string" ? v.tab : null };
+    } catch { return { tab: null }; }
+  });
+  server.handle(saveUiStateRpc, async (input) => {
+    try {
+      await mkdir(dirname(uiPath), { recursive: true });
+      await writeFile(uiPath, JSON.stringify({ tab: input.tab }));
+      return { ok: true };
+    } catch { return { ok: false }; }
   });
 
   // ---- Harness: pi ---------------------------------------------------------

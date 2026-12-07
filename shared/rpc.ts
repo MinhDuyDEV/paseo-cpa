@@ -436,3 +436,20 @@ export const piApplyRpc = defineRpc({
   input: piApplyInputSchema,
   output: z.object({ ok: z.boolean(), error: z.string().nullable() }),
 });
+
+// ---- Console UI state ------------------------------------------------------
+
+/** Kept by the daemon (plugin screens have no client storage), so every device reopens on the last tab. */
+const uiStateSchema = z.object({ tab: z.string().nullable() });
+
+export const uiStateRpc = defineRpc({
+  name: "cpa.ui.get",
+  input: z.object({}).default({}),
+  output: uiStateSchema,
+});
+
+export const saveUiStateRpc = defineRpc({
+  name: "cpa.ui.set",
+  input: uiStateSchema,
+  output: z.object({ ok: z.boolean() }),
+});
