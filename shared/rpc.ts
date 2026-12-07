@@ -170,7 +170,10 @@ export const usageRecordSchema = z.object({
 });
 export type UsageRecord = z.infer<typeof usageRecordSchema>;
 
-/** The daemon keeps every record it has collected; the first event is a snapshot (`reset: true`). */
+/**
+ * The daemon keeps every record it has collected. The snapshot arrives in batches: the first event
+ * has `reset: true`, the rest of the snapshot and every live event after it have `reset: false`.
+ */
 export const cpaUsageSubscription = defineSubscription({
   name: "cpa.usage",
   input: z.object({}).default({}),
