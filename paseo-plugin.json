@@ -1,0 +1,9 @@
+{
+  "id": "paseo-cpa",
+  "name": "CLIProxyAPI",
+  "icon": "assets/icon.png",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.3"
+  }
+}
