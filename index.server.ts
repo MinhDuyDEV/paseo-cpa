@@ -10,14 +10,12 @@ import {
   listCredentialsRpc,
   listModelsRpc,
   listProviderKeysRpc,
-  logsRpc,
   oauthCallbackRpc,
   oauthStartRpc,
   oauthStatusRpc,
   refreshCredentialsRpc,
   refreshModelsRpc,
   setCredentialDisabledRpc,
-  setLoggingToFileRpc,
   setProviderKeyDisabledRpc,
   setUsageStatisticsRpc,
   statusRpc,
@@ -133,7 +131,7 @@ export default function contribute(server: PluginServerContext) {
   const collector = createUsageCollector(async () => {
     const s = await currentSettings();
     return s.managementKey ? createCpaClient(s) : null;
-  }, join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-cpa", "usage.json"));
+  }, join(process.env.PASEO_HOME || join(homedir(), ".paseo"), "plugin-data", "paseo-cpa", "usage.jsonl"));
   collector.start();
 
   server.handle(cpaUsageSubscription, async (_input, { push, signal }) => {
@@ -143,14 +141,6 @@ export default function contribute(server: PluginServerContext) {
     await new Promise<void>((resolve) => signal.addEventListener("abort", () => { off(); resolve(); }, { once: true }));
   });
   server.handle(setUsageStatisticsRpc, async (input) => ack(await cpa.setUsageStatisticsEnabled(await client(), input.enabled)));
-
-  // ---- Logs -----------------------------------------------------------------
-
-  server.handle(logsRpc, async () => {
-    const r = await cpa.getLogs(await client());
-    return r.ok ? { lines: r.value, error: null } : { lines: [], error: r.error };
-  });
-  server.handle(setLoggingToFileRpc, async (input) => ack(await cpa.setLoggingToFile(await client(), input.enabled)));
 
   // ---- Models ---------------------------------------------------------------
 

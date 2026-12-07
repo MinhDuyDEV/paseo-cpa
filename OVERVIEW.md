@@ -30,10 +30,11 @@ plugin settings and is never sent to the Paseo app.
   `mistral-vibe-N` entry and marks requests so they bill the Vibe Code allowance. Cards show
   the Vibe Code and API allowances in percent and money.
 - **Usage**: success and failure counts, token totals, latency, and errors. The plugin drains
-  CPA's usage queue in the background and keeps the last 2000 records on disk. The queue is
+  CPA's usage queue in the background and keeps every record on disk, without a limit (about
+  400 bytes per request). The queue is
   destructive, so do not run a second consumer (such as EasyCLIProxyAPI) against the same CPA.
 - **Models**: models grouped by provider, read through the first configured client API key.
-- **Logs** and **API keys**: CPA log tail, provider key groups, and client access keys.
+- **API keys**: provider key groups and client access keys.
 - **Update**: when CPA is a local Homebrew install, upgrade or restart it from Home.
 
 ## Data and permissions

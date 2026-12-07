@@ -9,7 +9,7 @@ interface RawConfig {
   server?: { host?: string; port?: number; tls?: { enable?: boolean } };
   management?: { "allow-remote"?: boolean };
   access?: { "api-keys"?: unknown };
-  observability?: { usage?: { "usage-statistics-enabled"?: boolean }; logs?: { "logging-to-file"?: boolean } };
+  observability?: { usage?: { "usage-statistics-enabled"?: boolean } };
   "api-keys"?: Record<string, unknown>;
   "config-version"?: number;
 }
@@ -134,7 +134,6 @@ export async function getStatus(cpa: CpaClient, settings: CpaSettings) {
         tls: cfg.server?.tls?.enable === true,
         remoteManagement: cfg.management?.["allow-remote"] ?? false,
         usageStatisticsEnabled: cfg.observability?.usage?.["usage-statistics-enabled"] ?? false,
-        loggingToFile: cfg.observability?.logs?.["logging-to-file"] ?? false,
         configVersion: typeof cfg["config-version"] === "number" ? cfg["config-version"] : null,
         clientKeyMask: clientKeys[0] ? maskSecret(clientKeys[0]) : null,
       },
@@ -364,21 +363,6 @@ export async function popUsage(cpa: CpaClient, count = 200): Promise<Result<Usag
 
 export const setUsageStatisticsEnabled = (cpa: CpaClient, enabled: boolean) =>
   run(() => cpa.request({ path: "config/observability/usage/usage-statistics-enabled", method: "PATCH", body: enabled }));
-
-// ---- Logs ---------------------------------------------------------------------
-
-export async function getLogs(cpa: CpaClient): Promise<Result<string[]>> {
-  try {
-    const res = await cpa.request<{ lines?: unknown }>({ path: "observability/logs", query: { limit: 300 } });
-    const lines = Array.isArray(res?.lines) ? res.lines.filter((l): l is string => typeof l === "string") : [];
-    return { ok: true, value: lines };
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-export const setLoggingToFile = (cpa: CpaClient, enabled: boolean) =>
-  run(() => cpa.request({ path: "config/observability/logs/logging-to-file", method: "PATCH", body: enabled }));
 
 // ---- Models -------------------------------------------------------------------
 

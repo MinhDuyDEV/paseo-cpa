@@ -3,7 +3,7 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
-import { cpaUsageSubscription, listModelsRpc, saveUiStateRpc, statusRpc, uiStateRpc, USAGE_BUFFER_SIZE, type CpaError, type UsageRecord } from "../../shared/rpc";
+import { cpaUsageSubscription, listModelsRpc, saveUiStateRpc, statusRpc, uiStateRpc, type CpaError, type UsageRecord } from "../../shared/rpc";
 import type { RpcOutput } from "@getpaseo/plugin";
 import { useCredentials } from "../data";
 import { Button, Empty, FadeIn, PulseDot, Segmented, UiProvider, palette, r, useUi } from "../components/ui";
@@ -11,12 +11,11 @@ import { AccountsTab } from "./tabs/AccountsTab";
 import { HarnessTab } from "./tabs/HarnessTab";
 import { HomeTab } from "./tabs/HomeTab";
 import { KeysTab } from "./tabs/KeysTab";
-import { LogsTab } from "./tabs/LogsTab";
 import { ModelsTab } from "./tabs/ModelsTab";
 import { UsageTab } from "./tabs/UsageTab";
 
 export type Status = RpcOutput<typeof statusRpc>;
-const TAB_IDS = ["home", "accounts", "usage", "models", "logs", "keys", "harness"] as const;
+const TAB_IDS = ["home", "accounts", "usage", "models", "keys", "harness"] as const;
 export type TabId = (typeof TAB_IDS)[number];
 const isTabId = (v: unknown): v is TabId => (TAB_IDS as readonly unknown[]).includes(v);
 
@@ -39,7 +38,7 @@ function useUsageStream(): UsageState {
     setState((prev) => ({
       since: e.since,
       error: e.error,
-      records: e.reset ? e.records : e.records.length ? [...prev.records, ...e.records].slice(-USAGE_BUFFER_SIZE) : prev.records,
+      records: e.reset ? e.records : e.records.length ? [...prev.records, ...e.records] : prev.records,
     }));
   });
   return { ...state, live: sub.status === "live" };
@@ -74,7 +73,6 @@ export function ConsoleScreen({ theme, host: paseoHost }: PluginScreenProps) {
     { id: "accounts", label: "Accounts", icon: "KeyRound", count: creds.data?.credentials.length ?? d?.counts?.credentials },
     { id: "usage", label: "Usage", icon: "Activity" },
     { id: "models", label: "Models", icon: "Boxes", count: modelsQ.data?.models.length || undefined },
-    { id: "logs", label: "Logs", icon: "ScrollText" },
     { id: "keys", label: "API keys", icon: "Key", count: d?.counts?.providerKeys || undefined },
     { id: "harness", label: "Harness", icon: "Plug" },
   ] as const;
@@ -106,7 +104,6 @@ export function ConsoleScreen({ theme, host: paseoHost }: PluginScreenProps) {
         {tab === "accounts" && <AccountsTab {...props} />}
         {tab === "usage" && <UsageTab {...props} />}
         {tab === "models" && <ModelsTab {...props} />}
-        {tab === "logs" && <LogsTab {...props} />}
         {tab === "keys" && <KeysTab {...props} />}
         {tab === "harness" && <HarnessTab {...props} />}
       </FadeIn>

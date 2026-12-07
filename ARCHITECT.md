@@ -13,7 +13,7 @@ Management API v8**. It owns no proxy logic.
 |---|---|---|
 | Proxying, protocol conversion, failover, routing | CPA (Go) | The engine itself; the plugin never sits in the request path |
 | Config changes | CPA via `GET/PUT /v8/management/config/...` | Writes carry `If-Match` (ETag) so a concurrent edit fails instead of being overwritten |
-| Usage history | Plugin (`server/usageCollector.ts`) | CPA only exposes a destructive 60 s queue, so the plugin keeps the last 2000 records on disk |
+| Usage history | Plugin (`server/usageCollector.ts`) | CPA only exposes a destructive 60 s queue, so the plugin keeps every record on disk (no limit, ~400 bytes per request) |
 | Upgrade / restart of CPA | Plugin, through Homebrew (`server/brew.ts`) | Only when CPA is on loopback and installed by brew |
 | Mistral Vibe sign-in | Plugin (`server/mistralVibe.ts`) | CPA has no Mistral sign-in |
 
@@ -37,7 +37,7 @@ plugin does work that justifies a second toolchain. CPA already is the compiled 
 Paseo app (desktop / web / mobile)
 ┌────────────────────────────────────────────────────────────┐
 │ client/  sidebar "CLIProxyAPI" ─▶ ConsoleScreen            │
-│   tabs: Home · Accounts · Usage · Models · Logs · API keys │
+│   tabs: Home · Accounts · Usage · Models · API keys · Harness │
 │   settings screen: baseUrl, management key                 │
 │        │ useRpc / useSubscription (Zod)                    │
 └────────┼───────────────────────────────────────────────────┘
@@ -79,7 +79,7 @@ paseo-cpa/
 │   └── version.ts
 ├── server/
 │   ├── cpaClient.ts            request(), auth, error mapping, timeouts
-│   ├── handlers/cpa.ts         status, credentials, OAuth, usage pop, logs, models,
+│   ├── handlers/cpa.ts         status, credentials, OAuth, usage pop, models,
 │   │                           provider keys, client keys, config edits (one file, sectioned)
 │   ├── usageCollector.ts       background queue drain + on-disk history
 │   ├── mistralVibe.ts          Mistral Vibe accounts
@@ -88,7 +88,7 @@ paseo-cpa/
     ├── data.ts                 shared credential query + account state
     ├── components/{ui,charts}.tsx
     ├── settings/CpaSettingsScreen.tsx
-    └── screens/ConsoleScreen.tsx + tabs/{Home,Accounts,Usage,Models,Logs,Keys}Tab.tsx
+    └── screens/ConsoleScreen.tsx + tabs/{Home,Accounts,Usage,Models,Keys,Harness}Tab.tsx
                                 + tabs/LiveRouting.tsx (Home panel)
 ```
 
@@ -104,8 +104,8 @@ when a section grows its own helpers; until then one file keeps the shared helpe
 | **Accounts** | `GET/PATCH/DELETE /credentials`, OAuth via `/oauth/auth-url`, `/oauth/status`, `/oauth/callback` (Claude, Codex, Antigravity, Kimi, xAI); Mistral Vibe accounts merged in (below) |
 | **Usage** | `cpa.usage` subscription fed by the collector; toggle `usage-statistics-enabled` |
 | **Models** | `GET /v1/models` on the proxy port; `POST /models/refresh` |
-| **Logs** | `GET /observability/logs`; toggle `logging-to-file` |
 | **API keys** | `api-keys.<provider>` groups (add, edit, disable, delete, check) and `access.api-keys` client keys |
+| **Harness** | pi's `models.json` / `settings.json` on the daemon host: add CPA models to a pi provider |
 
 **Mistral Vibe.** CPA has no Mistral sign-in, so the plugin runs the Vibe CLI browser sign-in
 (PKCE against `console.mistral.ai/api/vibe/sign-in`) and stores each key as an
@@ -117,7 +117,9 @@ in memory: a plugin reload mid-sign-in just asks the user to start again.
 
 **Usage collector.** CPA's usage queue is a destructive pop with 60 s retention. The collector
 drains it for as long as the plugin runs (every 2 s while a usage view is open, every 20 s
-otherwise) and writes the last 2000 records to `~/.paseo/plugin-data/paseo-cpa/usage.json`.
+otherwise) and appends every record, without a limit, to `~/.paseo/plugin-data/paseo-cpa/usage.jsonl`
+(JSON lines: a `since` header, then one record per line). The history grows by about 400 bytes per
+request, and each opened console receives all of it.
 Consequence: **another consumer of the same queue (for example ECPA) only sees what the plugin
 did not take first.** Draining only while a view is open would not help that consumer much and
 would leave gaps in the history, so run one queue consumer per CPA.

@@ -17,7 +17,6 @@ export const serverInfoSchema = z.object({
   tls: z.boolean(),
   remoteManagement: z.boolean(),
   usageStatisticsEnabled: z.boolean(),
-  loggingToFile: z.boolean(),
   configVersion: z.number().nullable(),
   /** First client key from `access.api-keys`, masked. The key itself never leaves the daemon. */
   clientKeyMask: z.string().nullable(),
@@ -171,9 +170,7 @@ export const usageRecordSchema = z.object({
 });
 export type UsageRecord = z.infer<typeof usageRecordSchema>;
 
-/** The daemon keeps the most recent records; the first event is a snapshot (`reset: true`). */
-export const USAGE_BUFFER_SIZE = 2000;
-
+/** The daemon keeps every record it has collected; the first event is a snapshot (`reset: true`). */
 export const cpaUsageSubscription = defineSubscription({
   name: "cpa.usage",
   input: z.object({}).default({}),
@@ -204,20 +201,6 @@ export const listModelsRpc = defineRpc({
 export const refreshModelsRpc = defineRpc({
   name: "cpa.models.refresh",
   input: z.object({}).default({}),
-  output: okSchema,
-});
-
-// ---- Logs ------------------------------------------------------------------
-
-export const logsRpc = defineRpc({
-  name: "cpa.logs",
-  input: z.object({}).default({}),
-  output: z.object({ lines: z.array(z.string()), error: cpaErrorSchema.nullable() }),
-});
-
-export const setLoggingToFileRpc = defineRpc({
-  name: "cpa.logs.set_enabled",
-  input: z.object({ enabled: z.boolean() }),
   output: okSchema,
 });
 

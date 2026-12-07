@@ -2,7 +2,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { setUsageStatisticsRpc, USAGE_BUFFER_SIZE, type UsageRecord } from "../../../shared/rpc";
+import { setUsageStatisticsRpc, type UsageRecord } from "../../../shared/rpc";
 import { accountName, useCredentials } from "../../data";
 import { Delta, Donut, RankList, SERIES_COLORS, StackedBars, StatCard, Swatch, type Bucket, type Series } from "../../components/charts";
 import {
@@ -75,7 +75,7 @@ export function UsageTab({ status }: TabProps) {
         <Segmented small items={[{ id: "overview", label: "Overview" }, { id: "requests", label: "Requests", count: rows.length || undefined }] as const} value={view} onChange={setView} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6, height: 28, paddingHorizontal: 10, borderRadius: radius.md, borderWidth: 1, borderColor: p.line }}>
           <PulseDot color={usage.live ? p.ok : p.muted} live={usage.live} />
-          <T muted lines={1}>{usage.live ? "Collecting" : "Connecting"} · {fmt(usage.records.length)} of {fmt(USAGE_BUFFER_SIZE)} kept</T>
+          <T muted lines={1}>{usage.live ? "Collecting" : "Connecting"} · {fmt(usage.records.length)} kept</T>
         </View>
       </PageHead>
       {usage.error ? <Banner title="Usage collection failed" body={usage.error.message} /> : null}
