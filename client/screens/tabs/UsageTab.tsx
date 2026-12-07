@@ -66,7 +66,8 @@ export function UsageTab({ status }: TabProps) {
   }
 
   const uniq = (f: (x: UsageRecord) => string) => [...new Set(usage.records.map(f).filter(Boolean))].sort();
-  const from = rg.ms ? now - rg.ms : Math.min(now - 60_000, ...rows.map((x) => x.time));
+  // A loop, not Math.min(...rows): spreading a long history overflows the call stack.
+  const from = rg.ms ? now - rg.ms : rows.reduce((min, x) => Math.min(min, x.time), now - 60_000);
   const minutes = Math.max(1, (now - Math.max(from, usage.since ?? from)) / 60_000);
 
   return (
