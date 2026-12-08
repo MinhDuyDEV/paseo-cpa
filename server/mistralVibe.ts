@@ -19,7 +19,6 @@ const API = "https://api.mistral.ai";
 const USER_AGENT = "mistral-client-python/Mistral-Vibe/3.1.5";
 const GROUP = /^mistral-vibe-\d+$/;
 const SECTION = "api-keys/openai-compatibility";
-const RULE_PATH = "requests/payload/override";
 
 /** Upstream id → client alias. Ids and effort levels follow github.com/dumbzombies/mistral-vibe-pi. */
 const MODELS = [
@@ -30,7 +29,36 @@ const MODELS = [
   { name: "deepseek-v4-1-flash-1017", alias: "vibe-deepseek-v4.1-flash", "max-context-length": 1048576, "input-modalities": ["text", "image"], thinking: { levels: ["none", "low", "high", "xhigh", "max"] } },
 ];
 
-const BILLING_RULE = { models: [{ name: "vibe-*", protocol: "openai" }], params: { "metadata.call_source": "vibe_code" } };
+const VIBE_MODELS = [{ name: "vibe-*", protocol: "openai" }];
+
+/**
+ * CPA payload rules for the `vibe-*` aliases, by `requests.payload` list. Mistral answers 422 to
+ * what OpenAI clients such as pi send (measured on 2026-12-07): a `developer` role, `store` /
+ * `service_tier`, and `reasoning_content` replayed on assistant turns.
+ */
+const RULES: Array<[path: string, rule: Record<string, unknown>]> = [
+  // Bills the Vibe Code allowance instead of the API one.
+  ["requests/payload/override", { models: VIBE_MODELS, params: { "metadata.call_source": "vibe_code" } }],
+  ["requests/payload/replace", { models: VIBE_MODELS, target: { paths: ["messages.#.role"] }, replacements: [{ pattern: "^developer$", replacement: "system" }] }],
+  ["requests/payload/filter", { models: VIBE_MODELS, params: ["store", "service_tier", "safety_identifier", 'messages.#(role=="assistant")#.reasoning_content'] }],
+];
+
+/** Key-order-independent JSON, since CPA hands rules back with their keys sorted. */
+const canonical = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
+    : isObject(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`
+    : JSON.stringify(v);
+
+let rulesInPlace = false;
+
+/** Adds whichever rule is missing; accounts signed in before a rule existed get it on the next list. */
+async function ensureRules(cpa: CpaClient) {
+  if (rulesInPlace) return;
+  for (const [path, rule] of RULES) {
+    await editConfigList<unknown>(cpa, path, (rules) => (rules.some((r) => canonical(r) === canonical(rule)) ? rules : [...rules, rule]));
+  }
+  rulesInPlace = true;
+}
 
 export const isVibeAccount = (name: string) => GROUP.test(name);
 
@@ -126,9 +154,9 @@ export async function signInStatus(cpa: CpaClient): Promise<"wait" | "ok"> {
 }
 
 async function saveAccount(cpa: CpaClient, apiKey: string) {
-  // Marker first: a saved key must never route without it, or it bills the API allowance.
-  await editConfigList<unknown>(cpa, RULE_PATH, (rules) =>
-    rules.some((r) => JSON.stringify(r) === JSON.stringify(BILLING_RULE)) ? rules : [...rules, BILLING_RULE]);
+  // Rules first: a saved key must never route without them (wrong allowance, 422s).
+  rulesInPlace = false;
+  await ensureRules(cpa);
   await editConfigList<Group>(cpa, SECTION, (list) => {
     if (list.some((g) => g.keys?.some((k) => k["api-key"] === apiKey))) return list;
     const taken = new Set(list.map((g) => g.name));
@@ -194,6 +222,8 @@ async function billing(cpa: CpaClient, authIndex: string): Promise<Billing> {
 
 export async function listAccounts(cpa: CpaClient): Promise<Credential[]> {
   const vibe = (await groups(cpa)).filter((g) => typeof g.name === "string" && GROUP.test(g.name));
+  // A failed rule write must not hide the accounts; it is retried on the next list.
+  if (vibe.length) await ensureRules(cpa).catch(() => undefined);
   // Forget deleted or re-signed accounts so the cache stays the size of the account list.
   const live = new Set(vibe.map((g) => g.keys?.[0]?.auth_index));
   for (const k of billingCache.keys()) if (!live.has(k)) billingCache.delete(k);
